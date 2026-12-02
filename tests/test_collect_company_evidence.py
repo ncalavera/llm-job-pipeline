@@ -17,6 +17,7 @@ def test_call_claude_search_parses_answer_and_urls(tmp_path, monkeypatch):
         # the child env must not carry an API key: the call runs on the Claude plan
         "assert 'ANTHROPIC_API_KEY' not in os.environ\n"
         "assert 'WebSearch' in sys.argv\n"
+        "assert '--restricted' in sys.argv and os.listdir('.') == []\n"
         f"print(json.dumps({{'is_error': False, 'result': {json.dumps(answer)}}}))\n"
     )
     fake.chmod(0o755)
