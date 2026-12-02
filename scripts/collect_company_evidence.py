@@ -3,8 +3,9 @@
 
 Primary-source-first: facts must come from primary text the company published, not
 generated prose. After a real incident (Perplexity fabricated a "within 3 hours
-of Pacific" remote constraint that the real Greenhouse posting contradicts), Perplexity
-is DEMOTED to URL discovery only and is NOT a default source. Facts come from the
+of Pacific" remote constraint that the real Greenhouse posting contradicts), generated
+web-search prose (now Claude web search) is DEMOTED to URL discovery only and is NOT a
+default source. Facts come from the
 company website, its real ATS / job board (Greenhouse / Lever / Ashby / Workable), and
 Exa page contents (real page text).
 
@@ -21,8 +22,8 @@ Sources:
                          comp straight from primary text (primary)
     exa               -- General profile search via Exa, real page text (primary)
     exa_offices       -- Offices/remote/visa-focused Exa search, real page text (primary)
-    perplexity        -- DEMOTED: generated prose, NOT a fact source. Not in defaults.
-    perplexity_offices -- DEMOTED: generated prose, NOT a fact source. Not in defaults.
+    claude_search     -- DEMOTED: Claude web search prose, NOT a fact source. Not in defaults.
+    claude_search_offices -- DEMOTED: same, offices/remote/visa focus. Not in defaults.
     deep_research     -- OpenAI deep-research stub (not called by default)
     manual_url        -- Explicit URL(s) passed via --manual-urls (Firecrawl scrape)
 """
@@ -44,7 +45,7 @@ from db_conn import get_conn
 # CLI
 # ---------------------------------------------------------------------------
 
-# Primary-source-first defaults. Perplexity is intentionally excluded — it returns
+# Primary-source-first defaults. claude_search is intentionally excluded — it returns
 # generated prose, never primary text, so it must not drive any fact-based score.
 _DEFAULT_SOURCES = "website,careers,exa,exa_offices"
 
@@ -477,16 +478,21 @@ def collect_careers(
 
 
 # ---------------------------------------------------------------------------
-# Source: perplexity (general profile) — DEMOTED, NOT a default source
+# Source: claude_search (general profile) — DEMOTED, NOT a default source
 #
-# Perplexity returns GENERATED PROSE, never primary text, and invents specifics
-# (a real incident: it fabricated a "within 3 hours of Pacific" remote
-# constraint that the real Greenhouse posting flatly contradicts). It must NEVER
-# be a fact source. Kept here only for optional URL discovery (run explicitly via
-# --sources perplexity); excluded from _DEFAULT_SOURCES.
+# Claude web search (`claude -p` with only the WebSearch tool, on the logged-in Claude
+# plan) returns GENERATED PROSE, never primary text. Its predecessor Perplexity
+# invented specifics (a real incident: a "within 3 hours of Pacific" remote
+# constraint that the real Greenhouse posting flatly contradicts), so this source
+# must NEVER be a fact source either. Kept only for optional URL discovery (run
+# explicitly via --sources claude_search); excluded from _DEFAULT_SOURCES and from
+# the scorer's allowlist in score_companies.py.
 # ---------------------------------------------------------------------------
 
-_PERPLEXITY_GENERAL_PROMPT = """Profile {company} for a job-seeker. Cover:
+_CLAUDE_SEARCH_MODEL = "sonnet"
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
+
+_SEARCH_GENERAL_PROMPT = """Profile {company} for a job-seeker. Cover:
 1. Mission and what they actually do
 2. Scale and annual budget or revenue
 3. Funding sources and notable backers / donors
@@ -496,89 +502,118 @@ _PERPLEXITY_GENERAL_PROMPT = """Profile {company} for a job-seeker. Cover:
 7. How selective or prestigious they are (acceptance rates, employer brand)
 Keep the answer factual and concise."""
 
-
-def _call_perplexity(name: str, prompt: str) -> "tuple[str, list, str]":
-    """Return (answer_text, citations, model). Raises on API error."""
-    import requests as _req
-
-    key = os.environ.get("PERPLEXITY_API_KEY", "")
-    if not key:
-        raise RuntimeError("PERPLEXITY_API_KEY not set")
-    payload = {
-        "model": "sonar",
-        "messages": [
-            {"role": "system", "content": "You are a factual research assistant."},
-            {"role": "user", "content": prompt},
-        ],
-        "max_tokens": 1024,
-    }
-    resp = _req.post(
-        "https://api.perplexity.ai/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json=payload,
-        timeout=30,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    answer = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-    citations = data.get("citations", [])
-    model = data.get("model", "sonar")
-    return answer, citations, model
+_SOURCES_TAIL = (
+    "\n\nUse web search. End the answer with a line 'Sources:' followed by every URL"
+    " you relied on, one per line."
+)
 
 
-def collect_perplexity(
+def _call_claude_search(name: str, prompt: str) -> "tuple[str, list, str]":
+    """Return (answer_text, citations, model). Raises on a failed call.
+
+    Runs `claude -p` with WebSearch only, on the logged-in Claude plan: the child
+    env comes from nightly_run._claude_env (PATH, HOME, USER, the OAuth token), so an
+    ANTHROPIC_API_KEY in our env never reaches it."""
+    import shlex
+    import subprocess
+    import tempfile
+
+    from nightly_run import _claude_env
+
+    cmd = shlex.split(os.environ.get("NIGHTLY_CLAUDE_BIN") or "claude") + [
+        "-p",
+        prompt + _SOURCES_TAIL,
+        "--model",
+        _CLAUDE_SEARCH_MODEL,
+        "--tools",
+        "WebSearch",
+        "--allowed-tools",
+        "WebSearch",
+        "--permission-mode",
+        "dontAsk",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "project,local",
+        "--max-turns",
+        "10",
+        "--output-format",
+        "json",
+    ]
+    with tempfile.TemporaryDirectory() as cwd:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=_claude_env(False),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    if proc.returncode != 0:
+        raise RuntimeError(f"claude exit {proc.returncode}: {(proc.stderr or proc.stdout)[-300:]}")
+    data = json.loads(proc.stdout)
+    if data.get("is_error"):
+        raise RuntimeError(f"claude error: {str(data.get('result'))[:300]}")
+    answer = (data.get("result") or "").strip()
+    citations = list(dict.fromkeys(u.rstrip(".,;:") for u in _URL_RE.findall(answer)))
+    return answer, citations, f"claude-{_CLAUDE_SEARCH_MODEL}+websearch"
+
+
+def collect_claude_search(
     conn, company_id: str, name: str, website: str = "", careers_url: str = ""
 ) -> bool:
-    """General job-seeker profile via Perplexity Sonar."""
+    """General job-seeker profile via Claude web search."""
     try:
-        answer, citations, model = _call_perplexity(
-            name, _PERPLEXITY_GENERAL_PROMPT.format(company=name)
+        answer, citations, model = _call_claude_search(
+            name, _SEARCH_GENERAL_PROMPT.format(company=name)
         )
     except Exception as e:
-        print(f"  [{name}] perplexity: API error: {e}")
+        print(f"  [{name}] claude_search: error: {e}")
         return False
 
     if not answer:
-        print(f"  [{name}] perplexity: empty response")
+        print(f"  [{name}] claude_search: empty response")
         return False
 
     meta = {"model": model, "citations": citations}
-    _store_evidence(conn, company_id, "perplexity", "", answer, meta)
-    print(f"  [{name}] perplexity: stored {len(answer):,} chars, {len(citations)} citation(s)")
+    _store_evidence(conn, company_id, "claude_search", "", answer, meta)
+    print(f"  [{name}] claude_search: stored {len(answer):,} chars, {len(citations)} citation(s)")
     return True
 
 
 # ---------------------------------------------------------------------------
-# Source: perplexity_offices
+# Source: claude_search_offices
 # ---------------------------------------------------------------------------
 
-_PERPLEXITY_OFFICES_PROMPT = """For {company}: list ALL office locations and countries.
+_SEARCH_OFFICES_PROMPT = """For {company}: list ALL office locations and countries.
 What is their remote-work policy for employees outside HQ?
 Do they sponsor work visas or hire internationally?
 Include any mention of relocation support, time-zone requirements, or countries where they actively hire.
 Keep the answer factual and cite sources."""
 
 
-def collect_perplexity_offices(
+def collect_claude_search_offices(
     conn, company_id: str, name: str, website: str = "", careers_url: str = ""
 ) -> bool:
-    """Offices / remote / visa-focused Perplexity query."""
+    """Offices / remote / visa-focused Claude web search."""
     try:
-        answer, citations, model = _call_perplexity(
-            name, _PERPLEXITY_OFFICES_PROMPT.format(company=name)
+        answer, citations, model = _call_claude_search(
+            name, _SEARCH_OFFICES_PROMPT.format(company=name)
         )
     except Exception as e:
-        print(f"  [{name}] perplexity_offices: API error: {e}")
+        print(f"  [{name}] claude_search_offices: error: {e}")
         return False
 
     if not answer:
-        print(f"  [{name}] perplexity_offices: empty response")
+        print(f"  [{name}] claude_search_offices: empty response")
         return False
 
     meta = {"model": model, "citations": citations, "note": "offices_remote_visa"}
-    _store_evidence(conn, company_id, "perplexity_offices", "", answer, meta)
+    _store_evidence(conn, company_id, "claude_search_offices", "", answer, meta)
     print(
-        f"  [{name}] perplexity_offices: stored {len(answer):,} chars, {len(citations)} citation(s)"
+        f"  [{name}] claude_search_offices: stored {len(answer):,} chars, {len(citations)} citation(s)"
     )
     return True
 
@@ -716,8 +751,8 @@ def collect_deep_research(
 _COLLECTORS = {
     "website": collect_website,
     "careers": collect_careers,
-    "perplexity": collect_perplexity,
-    "perplexity_offices": collect_perplexity_offices,
+    "claude_search": collect_claude_search,
+    "claude_search_offices": collect_claude_search_offices,
     "exa": collect_exa,
     "exa_offices": collect_exa_offices,
     "deep_research": collect_deep_research,
