@@ -529,6 +529,8 @@ def _call_claude_search(name: str, prompt: str) -> "tuple[str, list, str]":
         "WebSearch",
         "--allowed-tools",
         "WebSearch",
+        # with the empty temp cwd below: an "@/path" in a company name or prompt reads no local file
+        "--restricted",
         "--permission-mode",
         "dontAsk",
         "--strict-mcp-config",
