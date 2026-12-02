@@ -133,8 +133,9 @@ _MAIN_ROOT = _get_main_repo_root()
 SCRAPE_CACHE_PATH = _MAIN_ROOT / ".firecrawl" / "scrape_cache.json"
 
 # Source priority for company_evidence assembly (lowest index = shown first)
-# Allowlist AND display order. Perplexity is deliberately excluded — it returns
-# generated prose that invents facts (a real incident: it fabricated a "3 hours
+# Allowlist AND display order. Generated web-search prose (claude_search*, and the
+# old perplexity* rows) is deliberately excluded — it returns generated prose that
+# invents facts (a real incident: it fabricated a "3 hours
 # of Pacific" remote-work restriction the company's real careers page
 # contradicted), so it is never shown to the scorer. Sources not in this list are
 # filtered out.

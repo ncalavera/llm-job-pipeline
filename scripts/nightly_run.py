@@ -131,6 +131,8 @@ GATES = {
 _CHILD_ENV_ALLOWLIST = (
     "PATH",
     "HOME",
+    # On the Mac, claude finds its keychain login by USER; without it: "Not logged in".
+    "USER",
     "CLAUDE_CODE_OAUTH_TOKEN",
 )
 
