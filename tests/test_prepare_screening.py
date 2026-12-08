@@ -122,6 +122,13 @@ def test_quote_matching_ignores_whitespace_and_case(ps):
     assert reason is None
 
 
+def test_quote_matching_folds_pdf_ligatures(ps):
+    ok = _good_result("x")
+    ok["posting_facts"]["requirements"][0]["quote"] = "Fluent Spanish is required for this role."
+    clean, reason = ps.validate_result(ok, POSTING.replace("Fluent", "\ufb02uent"))  # "ﬂ", as PDF text gives it
+    assert reason is None
+
+
 def test_bad_enum_and_missing_facts_fail(ps):
     bad = _good_result("x")
     bad["posting_facts"]["work_mode"] = "office"
