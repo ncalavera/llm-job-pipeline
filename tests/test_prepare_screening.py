@@ -125,7 +125,9 @@ def test_quote_matching_ignores_whitespace_and_case(ps):
 def test_quote_matching_folds_pdf_ligatures(ps):
     ok = _good_result("x")
     ok["posting_facts"]["requirements"][0]["quote"] = "Fluent Spanish is required for this role."
-    clean, reason = ps.validate_result(ok, POSTING.replace("Fluent", "\ufb02uent"))  # "ﬂ", as PDF text gives it
+    clean, reason = ps.validate_result(
+        ok, POSTING.replace("Fluent", "\ufb02uent")
+    )  # "ﬂ", as PDF text gives it
     assert reason is None
 
 

@@ -267,7 +267,9 @@ def cmd_local(args) -> None:
 def _quote_in(quote: str, text: str) -> bool:
     # NFKC: PDF postings carry ligatures ("ﬀ") that the model writes as "ff"
     q = unicodedata.normalize("NFKC", _norm_ws(quote))
-    return bool(q) and len(q) <= MAX_QUOTE and q.lower() in unicodedata.normalize("NFKC", text).lower()
+    return (
+        bool(q) and len(q) <= MAX_QUOTE and q.lower() in unicodedata.normalize("NFKC", text).lower()
+    )
 
 
 def validate_result(result: dict, posting_text: str) -> tuple[dict | None, str | None]:
