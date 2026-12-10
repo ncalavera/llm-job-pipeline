@@ -336,8 +336,11 @@ def _backdate_board(dal, board_id, days):
     conn.commit()
 
 
-def _backdate_board_hours(dal, board_id, hours):
-    """Set last_fetched to an exact UTC instant `hours` ago.
+def _backdate_board_nights(dal, board_id, nights, at):
+    """Set last_fetched to UTC time `at` (HH:MM:SS) `nights` calendar days before today.
+
+    A fixed hours-ago offset crossed a different number of dates by the hour the
+    test ran (71 h before 23:30 is only two nights back), so CI failed 23:00-00:59 UTC.
 
     The now()-interval idiom only translates whole DAYS to SQLite, and the TTL
     cooldown is precisely about the sub-day remainder, so this writes an ISO
@@ -345,7 +348,8 @@ def _backdate_board_hours(dal, board_id, hours):
     """
     from datetime import datetime, timedelta, timezone
 
-    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(sep=" ")
+    day = datetime.now(timezone.utc).date() - timedelta(days=nights)
+    stamp = datetime.fromisoformat(f"{day}T{at}+00:00").isoformat(sep=" ")
     conn = dal.get_conn()
     cur = conn.cursor()
     cur.execute("UPDATE board SET last_fetched = %s WHERE id = %s", (stamp, board_id))
@@ -367,14 +371,14 @@ def test_board_ttl_counts_calendar_nights_not_whole_elapsed_days(backend):
     dal.mark_board_fetched("fictive_board")
     _commit(dal)
 
-    # 71h55m ago = three calendar nights back, one truncated `.days` short of 3.
-    _backdate_board_hours(dal, "fictive_board", 71)
+    # Three calendar nights back at 23:59:59 is under 72 h ago: truncated `.days` reads 2.
+    _backdate_board_nights(dal, "fictive_board", 3, "23:59:59")
     assert dal.should_fetch_board("fictive_board", ttl_days=3) is True
 
     # A nightly board is due every night, never twice in one night.
-    _backdate_board_hours(dal, "fictive_board", 23)
+    _backdate_board_nights(dal, "fictive_board", 1, "23:59:59")
     assert dal.should_fetch_board("fictive_board", ttl_days=1) is True
-    _backdate_board_hours(dal, "fictive_board", 1)
+    _backdate_board_nights(dal, "fictive_board", 0, "00:00:00")
     assert dal.should_fetch_board("fictive_board", ttl_days=1) is False
 
 
