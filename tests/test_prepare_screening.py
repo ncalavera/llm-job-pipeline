@@ -122,6 +122,15 @@ def test_quote_matching_ignores_whitespace_and_case(ps):
     assert reason is None
 
 
+def test_quote_matching_folds_scraped_posting_noise(ps):
+    # night of 15.12: 34 of 35 failed quotes differed only by these
+    posting = POSTING.replace("for this role.", "for this \u00adrole\n.").replace("Fluent", "\u201cFluent\u201d")
+    ok = _good_result("x")
+    ok["posting_facts"]["requirements"][0]["quote"] = '"Fluent" Spanish is required for this role.'
+    clean, reason = ps.validate_result(ok, posting)
+    assert reason is None
+
+
 def test_quote_matching_folds_pdf_ligatures(ps):
     # a PDF posting holds the one-character ligature "ﬁ"; the model quotes it as "fi"
     posting = POSTING.replace("for this role", "for this signiﬁcant role")

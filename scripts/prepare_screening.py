@@ -27,6 +27,7 @@ Preparation never writes a vacancy status.
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
@@ -264,10 +265,15 @@ def cmd_local(args) -> None:
 # ---------------------------------------------------------------------------
 
 
+# a model quotes curly quotes as straight ones and drops soft hyphens and zero-width spaces
+_QUOTE_FOLD = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u00ad": None, "\u200b": None})
+
+
 def _quote_in(quote: str, text: str) -> bool:
     q = _norm_ws(quote)
-    # NFKC: PDF postings carry ligatures ("ﬁ") that a model quotes as plain letters ("fi")
-    fold = lambda t: unicodedata.normalize("NFKC", t).lower()
+    # NFKC: PDF postings carry ligatures ("ﬁ") that a model quotes as plain letters ("fi");
+    # all whitespace goes: a scraped posting breaks lines before a period ("changes\n.")
+    fold = lambda t: re.sub(r"\s+", "", unicodedata.normalize("NFKC", html.unescape(t)).translate(_QUOTE_FOLD)).lower()
     return bool(q) and len(q) <= MAX_QUOTE and fold(q) in fold(text)
 
 
